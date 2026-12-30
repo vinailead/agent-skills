@@ -1,0 +1,24 @@
+name: Validate Skills
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check SKILL.md frontmatter
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          files = sorted(Path("skills").glob("*/SKILL.md"))
+          assert files, "No SKILL.md files found"
+          for f in files:
+              text = f.read_text(encoding="utf-8")
+              assert text.startswith("---\n"), f"{f}: missing YAML frontmatter"
+              assert "\nname:" in text and "\ndescription:" in text, f"{f}: missing name or description"
+              print(f"OK: {f}")
+          PY
