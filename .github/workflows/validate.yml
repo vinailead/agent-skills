@@ -5,20 +5,55 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Check SKILL.md frontmatter
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check SKILL.md frontmatter, hygiene, and links
         run: |
           python3 - <<'PY'
+          import re
           from pathlib import Path
-          files = sorted(Path("skills").glob("*/SKILL.md"))
+
+          root = Path(".")
+          files = sorted((root / "skills").glob("*/SKILL.md"))
           assert files, "No SKILL.md files found"
+
+          hidden_unicode = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+          html_comment = re.compile(r"<!--|-->")
+          md_link = re.compile(r"\[[^\]]+\]\(([^)#]+)\)")
+
           for f in files:
               text = f.read_text(encoding="utf-8")
-              assert text.startswith("---\n"), f"{f}: missing YAML frontmatter"
-              assert "\nname:" in text and "\ndescription:" in text, f"{f}: missing name or description"
+              m = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
+              assert m, f"{f}: missing valid YAML frontmatter block"
+              fm = m.group(1)
+              name_m = re.search(r"^name:\s*(\S+)\s*$", fm, re.MULTILINE)
+              desc_m = re.search(r"^description:\s*(.+)$", fm, re.MULTILINE)
+              assert name_m, f"{f}: missing name"
+              assert name_m.group(1) == f.parent.name, (
+                  f"{f}: name '{name_m.group(1)}' does not match folder '{f.parent.name}'"
+              )
+              assert desc_m and len(desc_m.group(1).strip()) >= 20, f"{f}: missing or too-short description"
+              assert not hidden_unicode.search(text), f"{f}: contains hidden/bidi Unicode"
+              assert not html_comment.search(text), f"{f}: contains HTML comment"
               print(f"OK: {f}")
+
+          readme = root / "README.md"
+          if readme.exists():
+              readme_text = readme.read_text(encoding="utf-8")
+              assert not hidden_unicode.search(readme_text), "README.md: contains hidden/bidi Unicode"
+              assert not html_comment.search(readme_text), "README.md: contains HTML comment"
+              for target in md_link.findall(readme_text):
+                  if target.startswith(("http://", "https://", "mailto:")):
+                      continue
+                  resolved = (readme.parent / target).resolve()
+                  assert resolved.exists(), f"README.md: broken relative link {target}"
+              print("OK: README.md links and hygiene")
           PY
